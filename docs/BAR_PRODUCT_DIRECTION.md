@@ -1,7 +1,7 @@
-# Bar-first product direction
+# BarStock — product direction
 
 ## Product decision
-Reposition the generic buffet/kiosk stock demo as a bar-first inventory and operations product. Working label: **BarStock**; repository and deployed-service renames are intentionally out of scope.
+The product name is **BarStock**. Reposition the former generic buffet/kiosk stock demo as a bar-first inventory and operations product.
 
 Primary customers: cocktail bars, hotel bars, restaurant bars, pubs and venues serving packaged or draft beverages. This is not a POS replacement in its first release. It owns stock, recipes, receiving, transfers, counts, waste and cost/variance reporting. Sales may be entered manually or integrated with a POS later.
 
@@ -107,6 +107,9 @@ Gross margin and sales mix require reliable selling prices/POS data; the current
 1. Domain/API contract and migration design.
 2. Backend additive schema migration, DTO validation and service layer for product kinds, recipes/serving sizes and waste reasons.
 3. Backend integration tests with isolated PostgreSQL.
-4. Frontend bar-first navigation, catalog, recipes and stock operation screens.
+4. Frontend BarStock navigation, catalog, recipes and stock operation screens.
 5. Reporting and acceptance testing with realistic bar workflows.
 6. Close security and tenant-isolation release gates before external pilot.
+
+## Naming and rollout
+BarStock is the product name in all new documentation, UI copy and product-facing communication. Existing GitHub repository names, Java package names, Railway project/service identifiers and deployed URLs remain unchanged during this transition to avoid breaking build and deployment wiring. Rename those identifiers only in a separate coordinated infrastructure change.
