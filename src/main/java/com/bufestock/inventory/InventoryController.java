@@ -39,12 +39,6 @@ public class InventoryController {
     public record CompleteCountRequest(List<CountLine> items) {}
     public record SaleRequest(Long saleProductId, Integer quantity, String locationCode) {}
 
-    @GetMapping("/health")
-    public Map<String, Object> health() {
-        jdbc.queryForObject("select 1", Integer.class);
-        return Map.of("status", "UP", "database", "UP");
-    }
-
     @GetMapping("/categories")
     public List<Map<String, Object>> categories() {
         return jdbc.queryForList("select id, name from categories order by name");
