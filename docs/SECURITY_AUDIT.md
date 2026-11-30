@@ -1,4 +1,4 @@
-# BüfeStock security audit — development baseline
+# BarStock security audit — development baseline
 
 Review type: static source and dependency review of the backend `main` branch.
 This is not a penetration test, dependency vulnerability scan, secret scan, or
