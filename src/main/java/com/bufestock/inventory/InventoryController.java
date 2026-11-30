@@ -76,7 +76,7 @@ public class InventoryController {
     public Map<String, Object> createProduct(@RequestBody ProductRequest request) {
         if (request.sku() == null || request.sku().isBlank() || request.name() == null || request.name().isBlank())
             throw badRequest("Ürün kodu ve adı zorunludur.");
-        if (!List.of("ML", "G", "PCS").contains(request.baseUnit()))
+        if (request.baseUnit() == null || !List.of("ML", "G", "PCS").contains(request.baseUnit()))
             throw badRequest("Temel birim ML, G veya PCS olmalıdır.");
         Long createdId = jdbc.queryForObject("""
             insert into products(sku,name,category_id,base_unit,min_stock_base,cost_per_base_unit_eur)
@@ -136,6 +136,12 @@ public class InventoryController {
         if (request.invoiceNumber() == null || request.invoiceNumber().isBlank() || request.lines() == null || request.lines().isEmpty())
             throw badRequest("Fatura numarası ve en az bir mal kabul satırı zorunludur.");
         long locationId = locationId(request.locationCode() == null ? "WAREHOUSE" : request.locationCode());
+        for (ReceiptLine line : request.lines()) {
+            if (line == null || line.productId() == null || line.expectedQuantity() == null || line.receivedQuantity() == null ||
+                line.expectedQuantity().signum() < 0 || line.receivedQuantity().signum() < 0 ||
+                line.receivedQuantity().compareTo(line.expectedQuantity()) > 0)
+                throw badRequest("Gelen miktar, beklenen miktarı aşamaz ve negatif olamaz.");
+        }
         boolean partial = request.lines().stream().anyMatch(line -> line.receivedQuantity().compareTo(line.expectedQuantity()) < 0);
         Long createdReceiptId = jdbc.queryForObject(
             "insert into supplier_receipts(invoice_number,status,location_id) values (?,?,?) returning id",
@@ -229,6 +235,10 @@ public class InventoryController {
             rs -> rs.next() ? rs.getLong(1) : null, countId);
         if (location == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Açık sayım bulunamadı.");
         if (request.items() == null || request.items().isEmpty()) throw badRequest("Sayım sonucu boş olamaz.");
+        if (request.items().stream().map(CountLine::productId).distinct().count() != request.items().size())
+            throw badRequest("Aynı ürün sayımda birden fazla kez gönderilemez.");
+        Integer totalItems = jdbc.queryForObject("select count(*) from inventory_count_items where count_id=?", Integer.class, countId);
+        if (totalItems == null || totalItems != request.items().size()) throw badRequest("Sayımda tüm ürünler bir kez girilmelidir.");
         Integer remainingItems = jdbc.queryForObject("select count(*) from inventory_count_items where count_id=? and counted_base is null", Integer.class, countId);
         if (remainingItems == null || remainingItems != request.items().size()) throw badRequest("Sayımda tüm ürünler bir kez girilmelidir.");
         for (CountLine line : request.items()) {
@@ -262,6 +272,7 @@ public class InventoryController {
     @Transactional
     public Map<String, Object> sell(@RequestBody SaleRequest request) {
         if (request.quantity() == null || request.quantity() <= 0) throw badRequest("Satış adedi sıfırdan büyük olmalıdır.");
+        requireProduct(request.saleProductId());
         long location = locationId(request.locationCode() == null ? "BAR" : request.locationCode());
         Long createdSaleId = jdbc.queryForObject(
             "insert into sales(sale_product_id,quantity,location_id) values (?,?,?) returning id",
