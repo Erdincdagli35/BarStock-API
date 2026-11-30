@@ -9,8 +9,6 @@ import java.util.Map;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
-import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -55,13 +53,8 @@ public class InventoryController {
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> createCategory(@RequestBody CategoryRequest request) {
         if (request.name() == null || request.name().isBlank()) throw badRequest("Kategori adı zorunludur.");
-        KeyHolder key = new GeneratedKeyHolder();
-        jdbc.update(connection -> {
-            var ps = connection.prepareStatement("insert into categories(name) values (?)", new String[]{"id"});
-            ps.setString(1, request.name().trim());
-            return ps;
-        }, key);
-        return Map.of("id", key.getKey(), "name", request.name().trim());
+        Long id = jdbc.queryForObject("insert into categories(name) values (?) returning id", Long.class, request.name().trim());
+        return Map.of("id", id, "name", request.name().trim());
     }
 
     @GetMapping("/products")
@@ -85,21 +78,12 @@ public class InventoryController {
             throw badRequest("Ürün kodu ve adı zorunludur.");
         if (!List.of("ML", "G", "PCS").contains(request.baseUnit()))
             throw badRequest("Temel birim ML, G veya PCS olmalıdır.");
-        KeyHolder key = new GeneratedKeyHolder();
-        jdbc.update(connection -> {
-            var ps = connection.prepareStatement("""
-                insert into products(sku,name,category_id,base_unit,min_stock_base,cost_per_base_unit_eur)
-                values (?,?,?,?,?,?) returning id
-                """);
-            ps.setString(1, request.sku().trim());
-            ps.setString(2, request.name().trim());
-            if (request.categoryId() == null) ps.setNull(3, java.sql.Types.BIGINT); else ps.setLong(3, request.categoryId());
-            ps.setString(4, request.baseUnit());
-            ps.setBigDecimal(5, zero(request.minStockBase()));
-            ps.setBigDecimal(6, zero(request.costPerBaseUnitEur()));
-            return ps;
-        }, key);
-        long productId = key.getKey().longValue();
+        Long createdId = jdbc.queryForObject("""
+            insert into products(sku,name,category_id,base_unit,min_stock_base,cost_per_base_unit_eur)
+            values (?,?,?,?,?,?) returning id
+            """, Long.class, request.sku().trim(), request.name().trim(), request.categoryId(),
+            request.baseUnit(), zero(request.minStockBase()), zero(request.costPerBaseUnitEur()));
+        long productId = createdId;
         if (request.packagingUnits() != null) {
             for (PackagingRequest unit : request.packagingUnits()) {
                 if (unit.factorToBase() == null || unit.factorToBase().signum() <= 0) throw badRequest("Paket dönüşüm katsayısı sıfırdan büyük olmalıdır.");
@@ -120,13 +104,8 @@ public class InventoryController {
     public Map<String, Object> saveRecipe(@PathVariable long productId, @RequestBody RecipeRequest request) {
         requireProduct(productId);
         jdbc.update("delete from recipes where sale_product_id=?", productId);
-        KeyHolder key = new GeneratedKeyHolder();
-        jdbc.update(connection -> {
-            var ps = connection.prepareStatement("insert into recipes(sale_product_id) values (?) returning id");
-            ps.setLong(1, productId);
-            return ps;
-        }, key);
-        long recipeId = key.getKey().longValue();
+        Long createdRecipeId = jdbc.queryForObject("insert into recipes(sale_product_id) values (?) returning id", Long.class, productId);
+        long recipeId = createdRecipeId;
         if (request.items() == null || request.items().isEmpty()) throw badRequest("Reçetede en az bir bileşen olmalıdır.");
         for (RecipeItemRequest item : request.items()) {
             if (item.quantityBase() == null || item.quantityBase().signum() <= 0) throw badRequest("Reçete miktarı sıfırdan büyük olmalıdır.");
@@ -158,15 +137,10 @@ public class InventoryController {
             throw badRequest("Fatura numarası ve en az bir mal kabul satırı zorunludur.");
         long locationId = locationId(request.locationCode() == null ? "WAREHOUSE" : request.locationCode());
         boolean partial = request.lines().stream().anyMatch(line -> line.receivedQuantity().compareTo(line.expectedQuantity()) < 0);
-        KeyHolder header = new GeneratedKeyHolder();
-        jdbc.update(connection -> {
-            var ps = connection.prepareStatement("insert into supplier_receipts(invoice_number,status,location_id) values (?,?,?) returning id");
-            ps.setString(1, request.invoiceNumber().trim());
-            ps.setString(2, partial ? "PARTIAL" : "RECEIVED");
-            ps.setLong(3, locationId);
-            return ps;
-        }, header);
-        long receiptId = header.getKey().longValue();
+        Long createdReceiptId = jdbc.queryForObject(
+            "insert into supplier_receipts(invoice_number,status,location_id) values (?,?,?) returning id",
+            Long.class, request.invoiceNumber().trim(), partial ? "PARTIAL" : "RECEIVED", locationId);
+        long receiptId = createdReceiptId;
         for (ReceiptLine line : request.lines()) {
             if (line.expectedQuantity() == null || line.receivedQuantity() == null ||
                 line.expectedQuantity().signum() < 0 || line.receivedQuantity().signum() < 0 ||
@@ -206,12 +180,10 @@ public class InventoryController {
         long destination = locationId(request.destinationLocationCode());
         if (source == destination) throw badRequest("Kaynak ve hedef lokasyon farklı olmalıdır.");
         if (request.lines() == null || request.lines().isEmpty()) throw badRequest("Transfer satırı zorunludur.");
-        KeyHolder header = new GeneratedKeyHolder();
-        jdbc.update(connection -> {
-            var ps = connection.prepareStatement("insert into stock_transfers(source_location_id,destination_location_id) values (?,?) returning id");
-            ps.setLong(1, source); ps.setLong(2, destination); return ps;
-        }, header);
-        long transferId = header.getKey().longValue();
+        Long createdTransferId = jdbc.queryForObject(
+            "insert into stock_transfers(source_location_id,destination_location_id) values (?,?) returning id",
+            Long.class, source, destination);
+        long transferId = createdTransferId;
         for (TransferLine line : request.lines()) {
             requirePositive(line.quantityBase());
             requireProduct(line.productId());
@@ -236,12 +208,8 @@ public class InventoryController {
     @Transactional
     public Map<String, Object> startCount(@RequestParam(defaultValue = "BAR") String locationCode) {
         long location = locationId(locationCode);
-        KeyHolder key = new GeneratedKeyHolder();
-        jdbc.update(connection -> {
-            var ps = connection.prepareStatement("insert into inventory_counts(location_id) values (?) returning id");
-            ps.setLong(1, location); return ps;
-        }, key);
-        long countId = key.getKey().longValue();
+        Long createdCountId = jdbc.queryForObject("insert into inventory_counts(location_id) values (?) returning id", Long.class, location);
+        long countId = createdCountId;
         jdbc.update("""
             insert into inventory_count_items(count_id,product_id,expected_base)
             select ?,p.id,coalesce(sum(b.remaining_base),0)
@@ -260,6 +228,9 @@ public class InventoryController {
         Long location = jdbc.query("select location_id from inventory_counts where id=? and status='OPEN'",
             rs -> rs.next() ? rs.getLong(1) : null, countId);
         if (location == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Açık sayım bulunamadı.");
+        if (request.items() == null || request.items().isEmpty()) throw badRequest("Sayım sonucu boş olamaz.");
+        Integer remainingItems = jdbc.queryForObject("select count(*) from inventory_count_items where count_id=? and counted_base is null", Integer.class, countId);
+        if (remainingItems == null || remainingItems != request.items().size()) throw badRequest("Sayımda tüm ürünler bir kez girilmelidir.");
         for (CountLine line : request.items()) {
             if (line.countedBase() == null || line.countedBase().signum() < 0) throw badRequest("Sayılan miktar negatif olamaz.");
             BigDecimal expected = jdbc.query("select expected_base from inventory_count_items where count_id=? and product_id=?",
@@ -292,12 +263,10 @@ public class InventoryController {
     public Map<String, Object> sell(@RequestBody SaleRequest request) {
         if (request.quantity() == null || request.quantity() <= 0) throw badRequest("Satış adedi sıfırdan büyük olmalıdır.");
         long location = locationId(request.locationCode() == null ? "BAR" : request.locationCode());
-        KeyHolder key = new GeneratedKeyHolder();
-        jdbc.update(connection -> {
-            var ps = connection.prepareStatement("insert into sales(sale_product_id,quantity,location_id) values (?,?,?) returning id");
-            ps.setLong(1, request.saleProductId()); ps.setInt(2, request.quantity()); ps.setLong(3, location); return ps;
-        }, key);
-        long saleId = key.getKey().longValue();
+        Long createdSaleId = jdbc.queryForObject(
+            "insert into sales(sale_product_id,quantity,location_id) values (?,?,?) returning id",
+            Long.class, request.saleProductId(), request.quantity(), location);
+        long saleId = createdSaleId;
         List<Map<String, Object>> recipe = jdbc.queryForList("""
             select ri.ingredient_product_id as "productId",ri.quantity_base
             from recipes r join recipe_items ri on ri.recipe_id=r.id where r.sale_product_id=?
@@ -343,17 +312,10 @@ public class InventoryController {
     }
 
     private long insertBatch(long productId, long locationId, BigDecimal quantity, LocalDate expiry, String source) {
-        KeyHolder key = new GeneratedKeyHolder();
-        jdbc.update(connection -> {
-            var ps = connection.prepareStatement("""
-                insert into stock_batches(product_id,location_id,expiry_date,remaining_base,source_reference)
-                values (?,?,?,?,?) returning id
-                """);
-            ps.setLong(1, productId); ps.setLong(2, locationId);
-            if (expiry == null) ps.setNull(3, java.sql.Types.DATE); else ps.setDate(3, Date.valueOf(expiry));
-            ps.setBigDecimal(4, quantity); ps.setString(5, source); return ps;
-        }, key);
-        return key.getKey().longValue();
+        return jdbc.queryForObject("""
+            insert into stock_batches(product_id,location_id,expiry_date,remaining_base,source_reference)
+            values (?,?,?,?,?) returning id
+            """, Long.class, productId, locationId, expiry == null ? null : Date.valueOf(expiry), quantity, source);
     }
 
     private long locationId(String code) {
