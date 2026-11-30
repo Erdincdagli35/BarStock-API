@@ -26,6 +26,7 @@ public class InventoryController {
     public record PackagingRequest(String code, String label, BigDecimal factorToBase) {}
     public record ProductRequest(String sku, String name, Long categoryId, String baseUnit,
                                  BigDecimal minStockBase, BigDecimal costPerBaseUnitEur,
+                                 BigDecimal initialStockBase, String initialLocationCode,
                                  List<PackagingRequest> packagingUnits) {}
     public record RecipeItemRequest(Long ingredientProductId, BigDecimal quantityBase) {}
     public record RecipeRequest(List<RecipeItemRequest> items) {}
@@ -73,6 +74,7 @@ public class InventoryController {
 
     @PostMapping("/products")
     @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
     public Map<String, Object> createProduct(@RequestBody ProductRequest request) {
         if (request.sku() == null || request.sku().isBlank() || request.name() == null || request.name().isBlank())
             throw badRequest("Ürün kodu ve adı zorunludur.");
@@ -84,6 +86,16 @@ public class InventoryController {
             """, Long.class, request.sku().trim(), request.name().trim(), request.categoryId(),
             request.baseUnit(), zero(request.minStockBase()), zero(request.costPerBaseUnitEur()));
         long productId = createdId;
+        BigDecimal initialStock = zero(request.initialStockBase());
+        if (initialStock.signum() < 0) throw badRequest("Açılış stoğu negatif olamaz.");
+        if (initialStock.signum() > 0) {
+            long initialLocation = locationId(request.initialLocationCode() == null ? "WAREHOUSE" : request.initialLocationCode());
+            long batchId = insertBatch(productId, initialLocation, initialStock, null, "OPENING_STOCK");
+            jdbc.update("""
+                insert into stock_movements(product_id,location_id,batch_id,movement_type,quantity_base,reference_type,reference_id,note)
+                values (?,?,?,'RECEIPT',?,'OPENING_STOCK',?,'Açılış stoğu')
+                """, productId, initialLocation, batchId, initialStock, productId);
+        }
         if (request.packagingUnits() != null) {
             for (PackagingRequest unit : request.packagingUnits()) {
                 if (unit.factorToBase() == null || unit.factorToBase().signum() <= 0) throw badRequest("Paket dönüşüm katsayısı sıfırdan büyük olmalıdır.");
