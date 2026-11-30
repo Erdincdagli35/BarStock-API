@@ -83,3 +83,13 @@ The receipt status is `PARTIAL` when at least one line arrives short. Only the a
 - Product cost is EUR per base unit. Receipt `unitCostEur` is the price of one selected packaging unit and is divided by its conversion factor.
 - Count completion requires every product in the count snapshot to be submitted once.
 - Authentication/authorization and multi-tenant business scoping are not part of this initial development API slice and must be completed before production use.
+
+## Dashboard and reporting endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/dashboard/summary` | Overview KPIs, category aggregates, attention products and recent movements |
+| GET | `/api/reports/stock` | Product-level stock report, status and EUR stock value |
+| GET | `/api/stock/movements` | Recent stock movement history (latest 100) |
+
+Dashboard and report quantities use each product's base unit. Stock value is calculated as current base-unit balance multiplied by the product's EUR cost per base unit. Product status is `EMPTY`, `CRITICAL` (positive balance at or below minimum), or `NORMAL` (above minimum).
